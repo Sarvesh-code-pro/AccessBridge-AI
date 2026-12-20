@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Production build output
+dist/
+dist-ssr/
+
+# Local environment & secrets (never commit API keys or certs)
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+secrets/
+
+# Vercel deployment metadata
+.vercel/
+
+# Logs, archives, editor & temporary personal files
+*.log
+npm-debug.log*
+*.zip
+*.tmp
+tmp/
+coverage/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

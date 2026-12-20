@@ -1,0 +1,17 @@
+{
+  "name": "AccessBridge AI",
+  "short_name": "AccessBridge",
+  "description": "Unified digital accessibility platform for visual and hearing impairments — zero mandatory paid APIs.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
