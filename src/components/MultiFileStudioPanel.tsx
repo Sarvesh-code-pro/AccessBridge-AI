@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -52,12 +52,22 @@ import {
   deleteCollection,
   getCollectionChunks,
   listCollections,
-  rankHybridChunks,
+  rankChunksRrfMmr,
   type CollectionMeta,
   type HybridMatch,
   type VectorChunk,
 } from '../utils/vectorStore';
 import { buildZipArchive, downloadBlobFile } from '../utils/zipBuilder';
+
+const KnowledgeGraphPanel = lazy(() =>
+  import('./KnowledgeGraphPanel').then((m) => ({ default: m.KnowledgeGraphPanel }))
+);
+const StudyCompanionPanel = lazy(() =>
+  import('./StudyCompanionPanel').then((m) => ({ default: m.StudyCompanionPanel }))
+);
+const CopilotPanel = lazy(() =>
+  import('./CopilotPanel').then((m) => ({ default: m.CopilotPanel }))
+);
 
 const DEFAULT_MULTI_GOAL =
   'Transform all these materials into an accessible learning package, explain the important concepts, generate revision questions and read the summary aloud.';
@@ -111,6 +121,11 @@ export const MultiFileStudioPanel: React.FC = () => {
 
   // Saved IndexedDB collections
   const [savedCollections, setSavedCollections] = useState<CollectionMeta[]>([]);
+
+  // V4 sub-tabs & cross-panel state (lazy-loaded & preserved across switches)
+  const [activeSubtab, setActiveSubtab] = useState<'package' | 'graph' | 'study' | 'copilot'>('package');
+  const [weakTopics, setWeakTopics] = useState<string[]>([]);
+  const [pendingCopilotPrompt, setPendingCopilotPrompt] = useState<string | null>(null);
 
   const cancelRef = useRef(false);
 
@@ -305,18 +320,18 @@ export const MultiFileStudioPanel: React.FC = () => {
         }
       }
 
-      const ranked = rankHybridChunks(q, queryVec, activeChunks, 4, sourceFilter);
+      const ranked = rankChunksRrfMmr(q, queryVec, activeChunks, 4, { sourceFilter });
       const qTermCount = (q.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).filter((t) => t.length >= 2).length;
       const filtered = queryVec
-        ? ranked.filter((m) => m.hybridScore >= 0.35)
+        ? ranked.filter((m) => m.rrfScore >= 0.45 && (m.semanticScore >= 0.35 || m.lexicalScore > 0))
         : ranked.filter((m) =>
             qTermCount >= 2 ? m.lexicalScore >= 0.5 || m.matchedTerms.length >= 2 : m.lexicalScore > 0
           );
       setSearchResults(filtered);
       setSearchModeUsed(
         queryVec
-          ? 'Hybrid Semantic (multilingual-e5-small 70%) + Lexical (30%)'
-          : 'Offline Lexical Keyword Retrieval'
+          ? 'RRF (k=60) + MMR (λ=0.72) Hybrid Semantic + Lexical'
+          : 'RRF + MMR Offline Lexical Retrieval'
       );
 
       if (filtered.length === 0) {
@@ -403,8 +418,123 @@ export const MultiFileStudioPanel: React.FC = () => {
     new Set(activeChunks.map((c) => c.fileName || c.docId))
   );
 
+  const graphSources = useMemo(() => {
+    if (result) {
+      return result.items
+        .filter((it) => (it.status === 'done' || it.status === 'partial') && it.extractedText.trim())
+        .map((it) => ({ fileName: it.fileName, text: it.extractedText }));
+    }
+    const grouped = new Map<string, string[]>();
+    for (const ch of activeChunks) {
+      const fn = ch.fileName || ch.docId;
+      if (!grouped.has(fn)) grouped.set(fn, []);
+      grouped.get(fn)!.push(ch.text);
+    }
+    return Array.from(grouped.entries()).map(([fileName, parts]) => ({
+      fileName,
+      text: parts.join('\n\n'),
+    }));
+  }, [result, activeChunks]);
+
+  const askCopilot = (prompt: string) => {
+    setPendingCopilotPrompt(prompt);
+    setActiveSubtab('copilot');
+  };
+
+  const handleDeleteAllCollections = async () => {
+    await clearAllVectors();
+    setActiveChunks([]);
+    setActiveCollectionLabel('');
+    await refreshCollections();
+    showToast('Deleted all local collections and vector embeddings.');
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* V4 Studio Sub-Navigation */}
+      <nav
+        aria-label="Multi-file accessibility workspace views"
+        className="flex flex-wrap gap-1.5 rounded-2xl border border-line bg-elevated p-1.5"
+      >
+        {(
+          [
+            { id: 'package', label: 'Pipeline & Exports' },
+            { id: 'graph', label: 'Knowledge Graph' },
+            { id: 'study', label: 'Study Companion' },
+            { id: 'copilot', label: 'Copilot' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            aria-pressed={activeSubtab === tab.id}
+            onClick={() => setActiveSubtab(tab.id)}
+            className={`touch-target rounded-xl px-3.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+              activeSubtab === tab.id
+                ? 'bg-accent text-accent-ink shadow-sm'
+                : 'text-ink-secondary hover:bg-surface hover:text-ink'
+            }`}
+          >
+            {tab.label}
+            {tab.id === 'study' && weakTopics.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-danger px-1.5 py-0.5 text-[10px] text-white">
+                {weakTopics.length}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {/* V4 Lazy Panels (mounted conditionally once opened, state preserved via hidden) */}
+      <div className={activeSubtab === 'graph' ? 'block' : 'hidden'}>
+        <Suspense fallback={<div className="ab-card rounded-2xl p-6 text-sm text-ink-secondary">Loading AI Knowledge Graph…</div>}>
+          <KnowledgeGraphPanel
+            sources={graphSources}
+            chunks={activeChunks}
+            onSpeak={speakText}
+            onAskCopilot={askCopilot}
+          />
+        </Suspense>
+      </div>
+
+      <div className={activeSubtab === 'study' ? 'block' : 'hidden'}>
+        <Suspense fallback={<div className="ab-card rounded-2xl p-6 text-sm text-ink-secondary">Loading Adaptive Study Companion…</div>}>
+          <StudyCompanionPanel
+            questions={result?.questions || []}
+            flashcards={result?.flashcards || []}
+            language={settings.language}
+            onSpeak={speakText}
+            onAskCopilot={askCopilot}
+            onWeakTopicsChange={setWeakTopics}
+          />
+        </Suspense>
+      </div>
+
+      <div className={activeSubtab === 'copilot' ? 'block' : 'hidden'}>
+        <Suspense fallback={<div className="ab-card rounded-2xl p-6 text-sm text-ink-secondary">Loading Accessibility Copilot…</div>}>
+          <CopilotPanel
+            contextSnapshot={{
+              collectionName: activeCollectionLabel || result?.collectionName || '',
+              sourceNames: availableSourceNames,
+              summaryBullets: result?.summaryReport.summaryBullets || [],
+              weakTopics,
+              chunks: activeChunks,
+              language: settings.language,
+              hasGeminiKey: Boolean(geminiApiKey.trim()),
+              auditSummary: result?.auditReport
+                ? `${result.auditReport.violationCount} violation(s), ${result.auditReport.passCount} passed rules (Critical: ${result.auditReport.countsByImpact.critical})`
+                : undefined,
+            }}
+            externalPrompt={pendingCopilotPrompt}
+            onConsumeExternalPrompt={() => setPendingCopilotPrompt(null)}
+            onSpeak={speakText}
+            onNavigateSubtab={(tab) => setActiveSubtab(tab)}
+            onDeleteAllCollections={handleDeleteAllCollections}
+          />
+        </Suspense>
+      </div>
+
+      <div className={activeSubtab === 'package' ? 'space-y-6' : 'hidden'}>
       {/* Multi-File Dropzone & Goal */}
       <section className="ab-card space-y-4 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1081,6 +1211,7 @@ export const MultiFileStudioPanel: React.FC = () => {
           </ul>
         )}
       </section>
+      </div>
     </div>
   );
 };

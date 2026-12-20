@@ -8,6 +8,7 @@ import {
   Loader2,
   Printer,
   Sparkles,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -326,6 +327,26 @@ export const DocumentReaderPage: React.FC = () => {
           <BookOpen className="h-4 w-4 text-accent" />
           <span>{t('reader.samplePdf')}</span>
         </button>
+
+        {docText && (
+          <button
+            type="button"
+            onClick={() => {
+              setDocText('');
+              setDocTitle('');
+              setPageCount(null);
+              setPdfFile(null);
+              setLooksScanned(false);
+              setErrorMsg(null);
+              setStatusMsg('');
+              showToast('Cleared loaded document.');
+            }}
+            className="touch-target inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm font-semibold text-danger hover:bg-danger-soft"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">

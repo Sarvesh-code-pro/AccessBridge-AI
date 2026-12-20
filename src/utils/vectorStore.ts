@@ -159,6 +159,121 @@ export function rankHybridChunks(
     .slice(0, topK);
 }
 
+export interface RrfMmrMatch extends HybridMatch {
+  rrfScore: number;
+  diversityAdjustedScore: number;
+}
+
+function tokenJaccard(a: string, b: string): number {
+  const sa = new Set((a.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || []));
+  const sb = new Set((b.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || []));
+  if (sa.size === 0 || sb.size === 0) return 0;
+  let inter = 0;
+  sa.forEach((t) => {
+    if (sb.has(t)) inter++;
+  });
+  return inter / (sa.size + sb.size - inter);
+}
+
+/**
+ * Reciprocal Rank Fusion (RRF, k=60) + Maximal Marginal Relevance (MMR) diversification.
+ * Combines semantic and lexical rankings cleanly without brittle scale assumptions and
+ * prevents returning near-duplicate paragraphs from the same file.
+ */
+export function rankChunksRrfMmr(
+  query: string,
+  queryVector: number[] | null,
+  chunks: VectorChunk[],
+  topK = 4,
+  options?: { sourceFilter?: string; lambda?: number; rrfK?: number }
+): RrfMmrMatch[] {
+  const lambda = options?.lambda ?? 0.72;
+  const rrfK = options?.rrfK ?? 60;
+  const pool =
+    options?.sourceFilter && options.sourceFilter !== 'all'
+      ? chunks.filter((c) => c.docId === options.sourceFilter || c.fileName === options.sourceFilter)
+      : chunks;
+
+  if (pool.length === 0) return [];
+
+  const hasQueryVec = Boolean(queryVector && queryVector.length > 0);
+  const scored = pool.map((chunk) => {
+    const hasVec = hasQueryVec && Boolean(chunk.vector && chunk.vector.length > 0);
+    const sem = hasVec && queryVector ? Math.max(0, cosineSimilarity(queryVector, chunk.vector)) : 0;
+    const lex = lexicalOverlapScore(query, chunk.text);
+    const hybrid = hasVec ? sem * 0.7 + lex.score * 0.3 : lex.score;
+    return { chunk, sem, lex, hybrid };
+  });
+
+  // Rank independently by semantic & lexical scores
+  const semOrder = hasQueryVec
+    ? [...scored].sort((a, b) => b.sem - a.sem)
+    : [];
+  const lexOrder = [...scored].sort((a, b) => b.lex.score - a.lex.score);
+
+  const semRank = new Map<string, number>();
+  semOrder.forEach((item, idx) => semRank.set(item.chunk.id, idx + 1));
+  const lexRank = new Map<string, number>();
+  lexOrder.forEach((item, idx) => lexRank.set(item.chunk.id, idx + 1));
+
+  // Compute RRF score (normalized 0..1 relative to max theoretical RRF)
+  const maxRrf = (hasQueryVec ? 1 / (rrfK + 1) : 0) + 1 / (rrfK + 1);
+  const candidates = scored
+    .map((item) => {
+      const sPart = hasQueryVec ? 1 / (rrfK + (semRank.get(item.chunk.id) || scored.length)) : 0;
+      const lPart = item.lex.score > 0 ? 1 / (rrfK + (lexRank.get(item.chunk.id) || scored.length)) : 0;
+      const rrfScore = maxRrf > 0 ? (sPart + lPart) / maxRrf : 0;
+      return { ...item, rrfScore };
+    })
+    // In lexical-only mode, ignore chunks with zero keyword overlap
+    .filter((c) => (hasQueryVec ? c.rrfScore > 0 : c.lex.score > 0));
+
+  if (candidates.length === 0) return [];
+
+  // Greedy MMR diversification
+  const selected: { item: (typeof candidates)[number]; mmrScore: number }[] = [];
+  const remaining = [...candidates];
+
+  while (selected.length < topK && remaining.length > 0) {
+    let bestIdx = 0;
+    let bestMmr = -Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      let maxSimToSelected = 0;
+      for (const prev of selected) {
+        const bothVec =
+          cand.chunk.vector.length > 0 && prev.item.chunk.vector.length > 0;
+        const sim = bothVec
+          ? Math.max(0, cosineSimilarity(cand.chunk.vector, prev.item.chunk.vector))
+          : tokenJaccard(cand.chunk.text, prev.item.chunk.text);
+        if (sim > maxSimToSelected) maxSimToSelected = sim;
+      }
+      const mmr = lambda * cand.rrfScore - (1 - lambda) * maxSimToSelected;
+      if (mmr > bestMmr) {
+        bestMmr = mmr;
+        bestIdx = i;
+      }
+    }
+
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    selected.push({ item: chosen, mmrScore: bestMmr });
+  }
+
+  return selected.map(({ item, mmrScore }) => ({
+    docId: item.chunk.docId,
+    fileName: item.chunk.fileName,
+    paragraphNumber: item.chunk.paragraphNumber,
+    text: item.chunk.text,
+    semanticScore: Number(item.sem.toFixed(3)),
+    lexicalScore: Number(item.lex.score.toFixed(3)),
+    hybridScore: Number(item.hybrid.toFixed(3)),
+    matchedTerms: item.lex.matchedTerms,
+    rrfScore: Number(item.rrfScore.toFixed(3)),
+    diversityAdjustedScore: Number(mmrScore.toFixed(3)),
+  }));
+}
+
 export interface DuplicatePair {
   fileA: string;
   fileB: string;
