@@ -82,6 +82,7 @@ function inferTopicFromText(text: string): string {
     'explained', 'paragraph', 'from', 'this', 'that', 'with', 'into', 'have', 'your',
     'about', 'more', 'also', 'when', 'where', 'while', 'they', 'their', 'them', 'used',
     'using', 'helps', 'help', 'makes', 'make', 'every', 'most', 'very',
+    'sample', 'guide', 'document', 'notes', 'files', 'source', 'study',
   ]);
   const tokens = (text.toLowerCase().match(/[\p{L}\p{M}]{5,}/gu) || []).filter(
     (t) => !stop.has(t)

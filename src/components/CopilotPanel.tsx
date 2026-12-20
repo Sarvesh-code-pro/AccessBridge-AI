@@ -258,10 +258,10 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`rounded-2xl border p-3.5 text-sm ${
+            className={`min-w-0 break-words rounded-2xl border p-3.5 text-sm ${
               m.role === 'user'
-                ? 'ml-auto max-w-[85%] border-accent bg-accent text-accent-ink'
-                : 'mr-auto max-w-[95%] border-line bg-surface text-ink'
+                ? 'ml-auto max-w-[90%] border-accent bg-accent text-accent-ink sm:max-w-[85%]'
+                : 'mr-auto max-w-full border-line bg-surface text-ink sm:max-w-[95%]'
             }`}
           >
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase opacity-80">
