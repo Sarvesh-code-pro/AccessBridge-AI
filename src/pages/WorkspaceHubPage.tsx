@@ -102,6 +102,8 @@ export const WorkspaceHubPage: React.FC = () => {
         showToast('Clipboard is empty. Copy any text first, then click Paste & Read.');
         return;
       }
+      const trimmed = clip.trim();
+      const wordCount = trimmed.split(/\s+/).length;
       navigate('reader', {
         id: `clip-${Date.now()}`,
         source: 'upload',
@@ -109,10 +111,11 @@ export const WorkspaceHubPage: React.FC = () => {
         fileName: 'Clipboard Note',
         mimeType: 'text/plain',
         kind: 'text',
-        text: clip.trim(),
+        text: trimmed,
         createdAt: Date.now(),
-        label: `${clip.trim().split(/\s+/).length} words`,
+        label: `${wordCount} words`,
       });
+      showToast(`Loaded current clipboard text (${wordCount} words) into Document Reader.`);
     } catch {
       showToast('Clipboard permission denied. Use Ctrl+V inside the Reader or TTS Studio.');
     }
